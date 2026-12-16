@@ -483,7 +483,7 @@ function home() {
      return n ? `<div class="next"><span onclick="go('${n[0]}')"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><polygon points=\"16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76\" fill=\"currentColor\" fill-opacity=\".2\"/></svg>الخطوة الجاية: <strong>«${n[1]}»</strong></span></div>` : ''; })()}
   <details class="card"><summary>طريقة الاستخدام</summary>
     <ol class="small" style="padding-right:18px">
-      <li><b>التقارير:</b> من البوابة ← نظام إدارة مختبرات العلوم، صدّر «تقرير الدروس العملية المنفذة و الغير منفذة» و«تقرير خطة تنفيذ الدروس العملية» بصيغة Excel وارفعهم.</li>
+      <li><b>التقارير:</b> من البوابة ← نظام إدارة مختبرات العلوم، صدّر «تقرير الدروس العملية المنفذة و الغير منفذة» و«تقرير خطة تنفيذ الدروس العملية» بصيغة <b dir="ltr">Microsoft Excel Workbook Data-only</b> وارفعهم.</li>
       <li><b>توزيع الشعب:</b> مرة وحدة في السنة. النظام يبني التوزيع من التقرير، وأنت تراجعه معلم معلم وتضيف الناقص، وبعدها تعتمده.</li>
       <li><b>المراجعة الشهرية:</b> اختر التاريخ، وشوف لكل معلم الدروس اللي ما تسجّلت، وأرسلها له واتساب.</li>
       <li><b>بطاقة المؤشر:</b> ارفع نموذج البطاقة اللي وصلك من المديرية، واختر الولاية والمدرسة، ونزّل البطاقة معبأة.</li>
@@ -531,18 +531,26 @@ function files() {
       <span class="small ${pl ? 'ok' : 'mute'}" id="plInfo">${pl ? `✓ ${pl.lessons.length} درس · ${esc(pl.term)} · ${esc(pl.name)}` : 'للمراجعة الشهرية وعدد دروس الخطة'}</span></div>
       <label class="pick">${pl ? 'تغيير' : 'اختيار ملف'}<input type="file" id="fPl" accept=".xlsx,.xls,.csv"></label></div>
   </div>
+  <div class="card"><h2>طريقة تصدير التقرير من البوابة</h2>
+    <ol class="small" style="padding-right:18px;margin:0">
+      <li>افتح التقرير من «نظام إدارة مختبرات العلوم»، واختر الفصل الدراسي، واترك باقي الخانات «الكل»، واعرض التقرير.</li>
+      <li>اضغط أيقونة التصدير (Export) فوق التقرير.</li>
+      <li>من قائمة الصيغ اختر <mark><b dir="ltr">Microsoft Excel Workbook Data-only</b></mark> واضغط Export.</li>
+      <li>لو ما ظهرت هذي الصيغة، اختر <b dir="ltr">Microsoft Excel (97-2003) Data-only</b> أو <b dir="ltr">CSV</b>.</li>
+    </ol>
+    <div class="small mute" style="margin-top:6px">لا تختار PDF أو Word، ولا تعدّل في الملف قبل ما ترفعه.</div></div>
   <div class="alert info">التقارير تنقرأ داخل جهازك وما ترتفع لأي مكان.</div>
   ${ex && pl && terms.length && !terms.includes(pl.term) ? `<div class="alert warn">تقرير المنفذ للفصل «${esc(terms.join('، '))}» والخطة للفصل «${esc(pl.term)}». تأكد إنهم لنفس الفصل.</div>` : ''}
   <div class="btns"><button onclick="go(S.dist && S.dist.confirmed ? 'home' : 'dist')" ${ex ? '' : 'disabled'}>التالي</button></div>`);
   $('#fEx').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
     try { const p = Core.parseExec(await readSheet(f)); S.exec = {name: f.name, records: p.records, at: todayISO()}; save(); toast('✓ تم قراءة التقرير'); files(); }
-    catch (err) { $('#exInfo').innerHTML = `<span class="bad">${esc(err.message)}</span>`; }
+    catch (err) { $('#exInfo').innerHTML = `<span class="bad">${esc(err.message)} تأكد إنك صدّرته بصيغة Microsoft Excel Workbook Data-only.</span>`; }
   };
   $('#fPl').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
     try { const p = Core.parsePlan(await readSheet(f)); S.plan = {name: f.name, ...p}; save(); toast('✓ تم قراءة الخطة'); files(); }
-    catch (err) { $('#plInfo').innerHTML = `<span class="bad">${esc(err.message)}</span>`; }
+    catch (err) { $('#plInfo').innerHTML = `<span class="bad">${esc(err.message)} تأكد إنك صدّرته بصيغة Microsoft Excel Workbook Data-only.</span>`; }
   };
 }
 
