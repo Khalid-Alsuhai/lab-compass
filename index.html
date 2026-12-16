@@ -410,6 +410,26 @@ if (typeof module !== 'undefined') module.exports = Core;
 // ======================= الإعدادات =======================
 const APP_NAME = 'بوصلة المختبر';
 const AUTHOR_EMAIL = 'khalid.alsuhai@moe.om';
+// عدّاد زيارات مجهول الهوية (GoatCounter): يشتغل بس على الرابط المنشور، ويحسب فتح الصفحة فقط
+const GOATCOUNTER = 'lab-compass';
+if (GOATCOUNTER && location.protocol === 'https:' && location.hostname.endsWith('github.io')) {
+  const g = document.createElement('script'); g.async = true; g.src = 'https://gc.zgo.at/count.js';
+  g.dataset.goatcounter = `https://${GOATCOUNTER}.goatcounter.com/count`;
+  g.dataset.goatcounterSettings = JSON.stringify({no_onload: false, allow_local: false});
+  document.head.appendChild(g);
+}
+let visitsCache = null;
+async function showVisits() {
+  if (!GOATCOUNTER || location.protocol !== 'https:' || !location.hostname.endsWith('github.io')) return;
+  const put = v => { const el = document.getElementById('visits'); if (el) el.textContent = `عدد الزوار: ${v}`; };
+  put(visitsCache ?? 0);
+  if (visitsCache != null) return;
+  try {
+    const r = await fetch(`https://${GOATCOUNTER}.goatcounter.com/counter/TOTAL.json`, {cache: 'no-store'});
+    if (r.ok) { visitsCache = (await r.json()).count ?? 0; put(visitsCache); }
+    else console.warn('GoatCounter', r.status);
+  } catch (e) { console.warn('GoatCounter', e.message); }
+}
 const AUTHOR_NAME = 'إعداد: خالد السهَي';
 const AUTHOR_ROLE = 'فني مختبر علوم';
 const YEAR_MADE = '2026';
@@ -423,7 +443,7 @@ const SUBJ_COLORS = [['فيزياء', '#e3f0fd', '#1565c0'], ['كيمياء', '#
 const subjColor = sj => { const n = Core.normSubject(sj); return SUBJ_COLORS.find(c => n === c[0]) || SUBJ_COLORS.find(c => n.includes(c[0])) || ['#eef2f3', '#455a64']; };
 const subjTag = (sj, label) => { const c = subjColor(sj); return `<span class="subj" style="background:${c[1]};color:${c[2]};border-color:${c[2]}33">${esc(label || sj.replace(/^ال/, ''))}</span>`; };
 const uid = () => 's' + Math.random().toString(36).slice(2, 9);
-const FOOTER_HOME = `<b>${esc(AUTHOR_NAME)}</b><br>${esc(AUTHOR_ROLE)}<br><a href="mailto:${AUTHOR_EMAIL}" style="color:inherit" dir="ltr">${AUTHOR_EMAIL}</a><br>© ${YEAR_MADE} ${APP_NAME}<div class="disclaimer">هذا النظام اجتهاد فردي وغير رسمي، ولا يتبع أي جهة حكومية. معدّ النظام لا يتحمل مسؤولية أي خطأ في النتائج، فراجعها قبل اعتمادها.</div>`;
+const FOOTER_HOME = `<b>${esc(AUTHOR_NAME)}</b><br>${esc(AUTHOR_ROLE)}<br><a href="mailto:${AUTHOR_EMAIL}" style="color:inherit" dir="ltr">${AUTHOR_EMAIL}</a><br>© ${YEAR_MADE} ${APP_NAME}<div class="disclaimer">هذا النظام اجتهاد فردي وغير رسمي، ولا يتبع أي جهة حكومية. معدّ النظام لا يتحمل مسؤولية أي خطأ في النتائج، فراجعها قبل اعتمادها.</div><div class="disclaimer" id="visits"></div>`;
 
 // ======================= التخزين =======================
 let S = load();
@@ -450,6 +470,7 @@ function render() {
   const fn = routes[r] || home;
   $('#back').classList.toggle('hidden', fn === home);
   $('#footer').innerHTML = fn === home ? FOOTER_HOME : '';
+  if (fn === home) showVisits();
   $('#tagline').classList.toggle('hidden', fn !== home); $('#logo').classList.toggle('sm', fn !== home);
   $('#modal').innerHTML = '';
   fn(a != null ? decodeURIComponent(a) : undefined);
