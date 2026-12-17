@@ -36,6 +36,8 @@ button.link{background:none;color:var(--accent-d);padding:4px 6px;text-decoratio
 button.danger{background:#fdecea;color:var(--bad)}
 button:disabled{opacity:.45;cursor:not-allowed}
 .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.btns button.wide{flex:1;padding:14px 16px;font-size:17px}
+.alert.ok.done{font-size:15px;padding:12px 14px}.alert.ok.done b{font-size:16px}
 .tiles{display:grid;gap:10px}
 .tile{box-shadow:0 2px 10px rgba(11,143,95,.06);display:flex;gap:14px;align-items:center;text-align:right;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:var(--r);padding:16px;width:100%}
 .tile .ico{font-size:30px;width:46px;text-align:center}
@@ -158,14 +160,25 @@ const Core = (() => {
   const cmpGS = (a, b) => gradeOrder(a.grade) - gradeOrder(b.grade) || subjOrder(a.subject) - subjOrder(b.subject);
   const cmpName = (a, b) => String(a).localeCompare(String(b), 'ar', {numeric: true});
 
-  const toISO = v => {
+  // أرقام عربية (١٢٣) أو فارسية ← لاتينية، للتواريخ والأرقام فقط
+  const latinDigits = s => String(s ?? '').replace(/[٠-٩]/g, d => d.charCodeAt(0) - 0x660).replace(/[۰-۹]/g, d => d.charCodeAt(0) - 0x6F0);
+  const ymd = (y, mo, d) => (+mo >= 1 && +mo <= 12 && +d >= 1 && +d <= 31) ? `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}` : '';
+  const DATE_TEXT = /^(\d{4}[-\/.]\d{1,2}[-\/.]\d{1,2}|\d{1,2}[-\/.]\d{1,2}[-\/.]\d{4})(\D|$)/;
+  // mdy = التاريخ النصي بالشكل الأمريكي (شهر/يوم/سنة). الافتراضي يوم/شهر/سنة.
+  const toISO = (v, mdy = false) => {
     if (v instanceof Date && !isNaN(v)) return new Date(v.getTime() - v.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-    const s = clean(v); let m = s.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
-    if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
-    m = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-    if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+    const s = latinDigits(clean(v)); let m = s.match(/(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/);
+    if (m) return ymd(m[1], m[2], m[3]);
+    m = s.match(/(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})/);
+    if (m) return mdy ? ymd(m[3], m[1], m[2]) : ymd(m[3], m[2], m[1]);
     return '';
   };
+  // لو فيه تاريخ نصي جزؤه الثاني فوق ١٢ (مثل 12/17/2026)، فالملف كله بالشكل الأمريكي
+  const detectMDY = rows => rows.some(r => r.some(v => {
+    if (v instanceof Date) return false;
+    const m = latinDigits(clean(v)).match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.]\d{4}/);
+    return m && +m[1] <= 12 && +m[2] > 12;
+  }));
 
   // ---- تقرير الدروس العملية المنفذة وغير المنفذة ----
   const HEAD = {status: 'حالة التنفيذ', teacher: 'المعلم', grade: 'الصف', section: 'الشعبة', lesson: 'عنوان الدرس', subject: 'المادة', term: 'الفصل الدراسي'};
@@ -178,43 +191,121 @@ const Core = (() => {
     if (hi < 0) throw new Error('هذا مو تقرير «الدروس العملية المنفذة وغير المنفذة»، ما لقيت عمود «حالة التنفيذ».');
     const miss = Object.entries(map).filter(([k, v]) => v < 0 && k !== 'term').map(([k]) => HEAD[k]);
     if (miss.length) throw new Error('أعمدة ناقصة في التقرير: ' + miss.join('، '));
+    const cols = Object.values(map).filter(v => v >= 0).sort((a, b) => a - b);
+    // CSV: كل سطر فيه العناوين وبعدها القيم بنفس الترتيب
+    const span = cols[cols.length - 1] - cols[0] + 1;
+    const flat = ['تم', 'لم يتم'].includes(clean(rows[hi][map.status + span]));
+    // Excel 97 العادي: الخانات المدموجة تزحزح القيمة لعمود قبل العنوان، فنأخذ أقرب خانة بينه وبين العنوان اللي قبله
+    const cell = (r, k) => {
+      if (map[k] < 0) return '';
+      if (flat) return r[map[k] + span];
+      const prev = Math.max(-1, ...cols.filter(c => c < map[k]));
+      for (let j = map[k]; j > prev; j--) if (clean(r[j])) return r[j];
+      return '';
+    };
     const out = []; let skipped = 0;
-    for (let i = hi + 1; i < rows.length; i++) {
-      const r = rows[i], g = k => map[k] >= 0 ? clean(r[map[k]]) : '';
+    for (let i = flat ? hi : hi + 1; i < rows.length; i++) {
+      const r = rows[i], g = k => clean(cell(r, k));
       const status = g('status');
       if (status !== 'تم' && status !== 'لم يتم') { if (r.some(c => clean(c))) skipped++; continue; }
-      out.push({status, teacher: g('teacher'), grade: g('grade'), section: normSection(r[map.section]), lesson: g('lesson'), subject: g('subject'), term: g('term')});
+      out.push({status, teacher: g('teacher'), grade: g('grade'), section: normSection(cell(r, 'section')), lesson: g('lesson'), subject: g('subject'), term: g('term')});
     }
     if (!out.length) throw new Error('التقرير ما فيه ولا صف بحالة «تم» أو «لم يتم».');
     return {records: out, skipped};
   }
 
   // ---- تقرير خطة تنفيذ الدروس العملية (الخطة الفصلية) ----
+  // يقبل ثلاث أشكال من البوابة: Data-only (xlsx/xls)، وExcel 97 العادي (خانات مدموجة وكل عنوان بسطر)،
+  // وCSV (كل درس بسطر واحد فيه رأس الصفحة والعناوين ثم القيم)
+  const isLabel = v => /:\s*$/.test(v) || /^(اسم|أسم) /.test(v);
+  const isNum = v => /^\d{1,3}(\.0+)?$/.test(latinDigits(v));
+  const serialISO = n => new Date(Date.UTC(1899, 11, 30) + Math.round(n) * 864e5).toISOString().slice(0, 10);
+  function cellDate(v, mdy) {
+    if (v instanceof Date) return toISO(v);
+    if (typeof v === 'number') return v > 36525 && v < 73051 ? serialISO(v) : '';   // رقم إكسل بين 2000 و2100
+    const t = latinDigits(clean(v));
+    return DATE_TEXT.test(t) ? toISO(t, mdy) : '';
+  }
   function parsePlan(rows) {
-    let grade = '', subject = '', term = '', school = '', wilaya = '', titleCol = -1;
-    const lessons = [];
+    let grade = '', subject = '', term = '', school = '', wilaya = '', hdrCol = -1;
+    const lessons = [], mdy = detectMDY(rows);
     for (const raw of rows) {
       const c = raw.map(v => v instanceof Date ? v : clean(v));
       const s = c.map(v => v instanceof Date ? '' : v);
-      const lab = s.findIndex(v => /:\s*$/.test(v) || /^(اسم|أسم) /.test(v));
-      const labelOf = re => { const i = s.findIndex(v => re.test(v)); return i > 0 ? s[i - 1] : ''; };
+      const lab = s.findIndex(isLabel);
+      // القيمة = أقرب خانة غير فاضية قبل العنوان (يمين العنوان في الورقة العربية)
+      const labelOf = re => { const i = s.findIndex(v => re.test(v)); for (let j = i - 1; j >= 0; j--) if (s[j] && !isLabel(s[j])) return s[j]; return ''; };
+      const subjIdx = s.findIndex(v => /^المادة\s*:/.test(v)), titleHdr = s.findIndex(v => v.startsWith('عنوان الدرس'));
+      const mIdx = titleHdr >= 0 ? s.findIndex((v, i) => i > titleHdr && v === 'م') : -1;
+      if (subjIdx >= 0 && mIdx > 0 && raw.slice(mIdx + 1).some(v => cellDate(v, mdy))) {   // سطر CSV كامل (فيه تواريخ بعد العناوين)
+        grade = labelOf(/^الصف\s*:/) || grade; term = labelOf(/^الفصل الدراسي\s*:/) || term;
+        school ||= labelOf(/المدرسة\s*:/); wilaya ||= labelOf(/الولاية/); subject = labelOf(/^المادة\s*:/);
+        const heads = s.slice(subjIdx + 1, mIdx + 1).filter(v => v && v !== 'فترة التنفيذ'), vals = raw.slice(mIdx + 1);
+        const val = re => { const i = heads.findIndex(h => re.test(h)); return i < 0 ? '' : vals[i]; };
+        const title = clean(val(/^عنوان الدرس/)), d = [cellDate(val(/^من$/), mdy), cellDate(val(/^(الى|إلى)$/), mdy)].filter(Boolean).sort();
+        if (title && d.length) lessons.push({grade, subject, title, from: d[0], to: d[d.length - 1], term});
+        continue;
+      }
       if (s.some(v => /^الصف\s*:/.test(v))) { grade = labelOf(/^الصف\s*:/); continue; }
       if (s.some(v => /^الفصل الدراسي\s*:/.test(v))) { term = labelOf(/^الفصل الدراسي\s*:/); continue; }
       if (s.some(v => /المدرسة\s*:/.test(v)) && !school) { school = labelOf(/المدرسة\s*:/); continue; }
       if (s.some(v => /الولاية/.test(v)) && !wilaya && lab >= 0) { wilaya = labelOf(/الولاية/); continue; }
-      if (s.some(v => /^المادة\s*:/.test(v))) {
-        subject = labelOf(/^المادة\s*:/);
-        titleCol = s.findIndex(v => v.startsWith('عنوان الدرس')) - 1;
-        continue;
-      }
-      if (!subject || titleCol < 0) continue;
-      const title = s[titleCol];
-      const dates = c.filter(v => v instanceof Date).map(toISO).concat(s.filter(v => /^\d{4}-\d{2}-\d{2}/.test(v)).map(toISO)).filter(Boolean).sort();
-      if (title && /^\d+$/.test(s[titleCol + 1] || '') && dates.length >= 1)
-        lessons.push({grade, subject, title, from: dates[0], to: dates[dates.length - 1], term});
+      if (subjIdx >= 0) { subject = labelOf(/^المادة\s*:/); hdrCol = titleHdr >= 0 ? titleHdr : -1; continue; }
+      if (titleHdr >= 0) { hdrCol = titleHdr; continue; }   // Excel 97: رأس الجدول في سطر لحاله
+      if (!subject || hdrCol < 0) continue;
+      // العنوان: أول نص (مو رقم) من عمود رأس «عنوان الدرس» ويمينه بخانتين
+      let ti = -1;
+      for (let j = hdrCol; j >= Math.max(0, hdrCol - 2); j--) if (s[j] && !isNum(s[j])) { ti = j; break; }
+      if (ti < 0) continue;
+      const dates = raw.map(v => cellDate(v, mdy)).filter(Boolean).sort();
+      if (s.some((v, i) => i > ti && isNum(v)) && dates.length >= 1)   // رقم الدرس (م) بعد العنوان
+        lessons.push({grade, subject, title: s[ti], from: dates[0], to: dates[dates.length - 1], term});
     }
     if (!lessons.length) throw new Error('هذا مو تقرير «خطة تنفيذ الدروس العملية»، ما لقيت فيه دروس بفترات تنفيذ.');
     return {lessons, term, school, wilaya};
+  }
+
+  // ---- تقرير سجل التحضير: مرجع لتواريخ الحجز بس، وما يغيّر أي حالة ----
+  // ثلاث صيغ:
+  //  Data-only: سطر الدرس فيه العنوان ورؤوس الأعمدة، وتحته سطر لكل حجز (القيم متزحزحة عن رؤوسها بعدد ثابت).
+  //  Excel 97 العادي: سطر الدرس لحاله، ورؤوس الأعمدة بسطر بعده، والقيم متزحزحة خانة بسبب الدمج.
+  //  CSV: كل حجز بسطر واحد فيه رأس الصفحة والعناوين ثم القيم.
+  // نثبّت سطر الحجز على عمود «م» (آخر رقم في السطر)، وبعدها نأخذ أقرب خانة غير فاضية لعمود الرأس.
+  function parsePrep(rows) {
+    let grade = '', subject = '', lesson = '', hdr = null;
+    const out = [], mdy = detectMDY(rows);
+    for (const raw of rows) {
+      const s = raw.map(v => v instanceof Date ? '' : clean(v)), t = s.map(v => v.replace(/ـ/g, ''));
+      const labelOf = re => { const i = s.findIndex(v => re.test(v)); for (let j = i - 1; j >= 0; j--) if (s[j] && !isLabel(s[j])) return s[j]; return ''; };
+      const secH = t.findIndex(v => /^الشعب/.test(v)), mH = t.lastIndexOf('م');
+      const tH = t.findIndex(v => /المعلم/.test(v)), dH = t.findIndex(v => /^تاريخ/.test(v));
+      if (secH >= 0 && mH > secH) {   // سطر فيه رؤوس الأعمدة
+        const di = raw.findIndex((v, i) => i > mH && cellDate(v, mdy));
+        if (di > 0) {   // CSV: الحجز بنفس السطر، والقيم بعد «م» بنفس ترتيب الرؤوس
+          grade = labelOf(/^الصف\s*:/) || grade; subject = labelOf(/^المادة\s*:/) || subject; lesson = labelOf(/^عنوان الدرس/) || lesson;
+          const off = dH >= 0 ? di - dH : 0;
+          const section = normSection(raw[secH + off]);
+          if (lesson && section) out.push({grade, subject, lesson, section, teacher: tH >= 0 ? clean(raw[tH + off]) : '', date: cellDate(raw[di], mdy)});
+          continue;
+        }
+        if (s.some(v => /^عنوان الدرس/.test(v))) lesson = labelOf(/^عنوان الدرس/);
+        hdr = {m: mH, sec: secH, teacher: tH, date: dH};
+        continue;
+      }
+      if (s.some(v => /^الصف\s*:/.test(v))) { grade = labelOf(/^الصف\s*:/); continue; }
+      if (s.some(v => /^المادة\s*:/.test(v))) { subject = labelOf(/^المادة\s*:/); continue; }
+      if (s.some(v => /^عنوان الدرس/.test(v))) { lesson = labelOf(/^عنوان الدرس/); hdr = null; continue; }   // Excel 97: الرؤوس تجي بسطر بعده
+      if (!lesson || !hdr) continue;
+      let mi = -1; for (let j = s.length - 1; j >= 0; j--) if (s[j]) { if (isNum(s[j])) mi = j; break; }
+      if (mi < 0) continue;
+      const off = hdr.m - mi;
+      const near = c => { if (c < 0) return ''; const x = c - off; for (const d of [0, -1, 1, -2, 2]) if (x + d >= 0 && clean(raw[x + d])) return raw[x + d]; return ''; };
+      const date = (hdr.date >= 0 && cellDate(near(hdr.date), mdy)) || raw.map(v => cellDate(v, mdy)).find(Boolean);
+      const section = normSection(near(hdr.sec));
+      if (date && section) out.push({grade, subject, lesson, section, teacher: clean(near(hdr.teacher)), date});
+    }
+    if (!out.length) throw new Error('هذا مو تقرير «سجل تحضير الدروس العملية»، ما لقيت فيه حجوزات بتواريخ.');
+    return {records: out};
   }
 
   // ---- مسودة التوزيع من البوابة (الطريقة السريعة) ----
@@ -342,9 +433,18 @@ const Core = (() => {
   // ---- المراجعة الشهرية ----
   function review(ctx, date) {
     const items = []; // {teacher, paper, grade, subject, lesson, to, ongoing, section, status}
+    const idx = sectionIndex(ctx.dist);
     for (const g of groupsOf(ctx)) {
       const st = statusMap(g.key, ctx);
       const secs = ctx.dist.sections.filter(s => gsKey(s.grade, s.subject) === g.key).sort((a, b) => cmpName(a.names[0], b.names[0]));
+      // تواريخ الحجز من سجل التحضير: آخر حجز لكل (درس × شعبة)
+      const booked = new Map();
+      for (const r of (ctx.prep && ctx.prep.records) || []) {
+        if (gsKey(r.grade, r.subject) !== g.key) continue;
+        const s = idx.get(g.key + '|' + r.section), l = s && matchLesson(r.lesson, st.lessons);
+        if (!l) continue;
+        const k = l.key + '|' + s.id; if (!booked.has(k) || booked.get(k) < r.date) booked.set(k, r.date);
+      }
       for (const l of st.lessons) {
         if (l.excluded) continue;
         if (l.from && l.from > date) continue;           // فترته ما بدأت
@@ -352,18 +452,23 @@ const Core = (() => {
         for (const s of secs) {
           const e = st.map.get(l.key + '|' + s.id);
           const status = e && e.done ? 'done' : e && e.paperDone ? 'done' : e && e.pending ? 'pending' : 'missing';
+          const bk = booked.get(l.key + '|' + s.id) || '';
           items.push({teacher: s.teacher, paper: isPaper(ctx.dist, s), grade: g.grade, subject: g.subject, lesson: l.title, from: l.from, to: l.to,
-                      ongoing: !!(l.to && l.to > date), section: s.names[0], sectionId: s.id, status});
+                      ongoing: !!(l.to && l.to > date), section: s.names[0], sectionId: s.id, status, booked: bk,
+                      overdue: status === 'pending' && !!bk && bk < date});   // محجوز وتاريخ حجزه فات: غالباً تنفّذ وما تأكّد
         }
       }
     }
+    // «لم يُسجّل» نوعين: سجّل الدرس لبعض شعبه ونسي الباقي (partial)، أو ما سجّله لأي شعبة (never)
+    const got = new Set(items.filter(i => i.status !== 'missing').map(i => i.teacher + '|' + i.grade + '|' + i.subject + '|' + i.lesson));
+    for (const it of items) if (it.status === 'missing') it.kind = got.has(it.teacher + '|' + it.grade + '|' + it.subject + '|' + it.lesson) ? 'partial' : 'never';
     const byTeacher = new Map();
     for (const it of items) {
       if (!byTeacher.has(it.teacher)) byTeacher.set(it.teacher, {teacher: it.teacher, paper: it.paper, done: 0, pending: 0, missing: 0, items: []});
       const t = byTeacher.get(it.teacher); t[it.status]++; t.items.push(it);
     }
     const teachers = [...byTeacher.values()].sort((a, b) => b.missing - a.missing || cmpName(a.teacher, b.teacher));
-    const tot = {done: 0, pending: 0, missing: 0}; for (const it of items) tot[it.status]++;
+    const tot = {done: 0, pending: 0, missing: 0, overdue: 0}; for (const it of items) { tot[it.status]++; if (it.overdue) tot.overdue++; }
     return {items, teachers, tot};
   }
 
@@ -376,7 +481,9 @@ const Core = (() => {
       return [...m.values()].map(x => `• ${x.lesson} (${x.grade} ${x.subject.replace(/^ال/, '')}) – الشعب: ${x.secs.join('، ')}${x.ongoing ? ` – فترته تنتهي ${fmtDate(x.to)}` : ''}`);
     };
     const lines = [`السلام عليكم أستاذ ${t.teacher.split(' ').slice(0, 2).join(' ')}،`, `مراجعة الدروس العملية حتى تاريخ ${fmtDate(date)} حسب الخطة الفصلية:`];
-    if (miss.length) lines.push('', t.paper ? 'دروس ما تسجّلت في السجل الورقي:' : 'دروس لم تُسجّل في سجل التحضير:', ...group(miss));
+    const never = miss.filter(i => i.kind !== 'partial'), part = miss.filter(i => i.kind === 'partial');
+    if (never.length) lines.push('', t.paper ? 'دروس ما تسجّلت في السجل الورقي لأي شعبة:' : 'دروس لم تُسجّل في سجل التحضير لأي شعبة:', ...group(never));
+    if (part.length) lines.push('', 'دروس مسجّلة لبعض الشعب، والشعب التالية لم تُسجّل:', ...group(part));
     if (pend.length) lines.push('', 'دروس محجوزة ولم يُنفّذ:', ...group(pend));
     if (!miss.length && !pend.length) lines.push('', 'كل الدروس مسجّلة ومنفّذة، شكراً لك 🌟');
     else lines.push('', 'نرجو استكمالها، وشكراً لتعاونك.');
@@ -396,7 +503,9 @@ const Core = (() => {
     teachers.forEach((t, n) => {
       const miss = t.items.filter(i => i.status === 'missing'), pend = t.items.filter(i => i.status === 'pending');
       L.push('', `${teachers.length > 1 ? (n + 1) + '. ' : ''}الأستاذ/ ${t.teacher}`);
-      if (miss.length) { L.push(t.paper ? '   دروس لم تُسجّل في السجل الورقي:' : '   دروس لم تُسجّل في سجل التحضير:'); groupLines(miss).forEach(x => L.push('   - ' + x)); }
+      const never = miss.filter(i => i.kind !== 'partial'), part = miss.filter(i => i.kind === 'partial');
+      if (never.length) { L.push(t.paper ? '   دروس لم تُسجّل في السجل الورقي لأي شعبة:' : '   دروس لم تُسجّل في سجل التحضير لأي شعبة:'); groupLines(never).forEach(x => L.push('   - ' + x)); }
+      if (part.length) { L.push('   دروس مسجّلة لبعض الشعب، ولم تُسجّل للشعب التالية:'); groupLines(part).forEach(x => L.push('   - ' + x)); }
       if (pend.length) { L.push('   دروس محجوزة ولم تُنفّذ:'); groupLines(pend).forEach(x => L.push('   - ' + x)); }
       if (!miss.length && !pend.length) L.push('   جميع الدروس مسجّلة ومنفّذة.');
     });
@@ -405,7 +514,7 @@ const Core = (() => {
   }
 
   return {letterText, clean, normSection, normGrade, normSubject, gsKey, lessonKey, toISO, fmtDate, GRADES, SUBJECTS, cmpGS, cmpName,
-          parseExec, parsePlan, draftDistribution, sectionIndex, isPaper, approvedLessons, statusMap, groupsOf, indicator, review, whatsappText};
+          parseExec, parsePlan, parsePrep, draftDistribution, sectionIndex, isPaper, approvedLessons, statusMap, groupsOf, indicator, review, whatsappText};
 })();
 if (typeof module !== 'undefined') module.exports = Core;
 </script>
@@ -458,7 +567,7 @@ S.paper ||= {};           // sectionId -> [lessonKey]
 S.excluded ||= [];        // gsKey|lessonKey
 S.card ||= {};
 
-const ctx = () => ({records: S.exec ? S.exec.records : [], plan: S.plan || null, dist: S.dist || {sections: [], teachers: []}, paper: S.paper, excluded: S.excluded});
+const ctx = () => ({records: S.exec ? S.exec.records : [], plan: S.plan || null, dist: S.dist || {sections: [], teachers: []}, paper: S.paper, excluded: S.excluded, prep: S.prep || null});
 
 function toast(msg) {
   const d = document.createElement('div');
@@ -492,7 +601,7 @@ function home() {
   const st = (ok, yes, no) => `<span class="status ${ok ? 'ok' : 'warn'}">${ok ? yes : no}</span>`;
   V(`
   <div class="card">
-    <div class="mute">أداة لفني مختبرات العلوم: ترفع تقارير البوابة التعليمية، وتطلع لك المراجعة الشهرية وبطاقة احتساب المؤشر بضغطات بسيطة.</div>
+    <div class="mute">أداة لفني مختبرات العلوم: ترفع تقارير البوابة التعليمية، وتعطيك المراجعة الشهرية وبطاقة احتساب المؤشر بضغطات بسيطة.</div>
   </div>
   <div class="tiles">
     <button class="tile" onclick="go('files')"><span class="ico">📂</span><div><b>١. التقارير</b>
@@ -540,14 +649,36 @@ function resetAll() {
 
 // ======================= التقارير =======================
 async function readSheet(file) {
-  const wb = XLSX.read(await file.arrayBuffer(), {type: 'array', cellDates: true});
+  const buf = await file.arrayBuffer();
+  let wb;
+  const b = new Uint8Array(buf.slice(0, 4));
+  const binary = (b[0] === 0xD0 && b[1] === 0xCF) || (b[0] === 0x50 && b[1] === 0x4B);   // Excel 97 أو xlsx
+  if (!binary) {   // نص (CSV)، حتى لو امتداده xls زي ما تطلّعه البوابة أحياناً
+    // CSV: نقرأ النص بأنفسنا (UTF-8، ولو ما زبط فترميز ويندوز العربي)، ونخلي التواريخ نص عشان ما ينقلب اليوم والشهر
+    let text;
+    try { text = new TextDecoder('utf-8', {fatal: true}).decode(buf); } catch { text = new TextDecoder('windows-1256').decode(buf); }
+    wb = XLSX.read(text.replace(/^﻿/, ''), {type: 'string', raw: true});
+  } else wb = XLSX.read(buf, {type: 'array'});   // بدون cellDates: التواريخ تجي أرقام إكسل وcore يحوّلها بدقة (cellDates كان يرجّعها يوم)
   return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header: 1, defval: '', raw: true});
 }
 function files() {
   setTitle('التقارير');
-  const ex = S.exec, pl = S.plan;
+  const ex = S.exec, pl = S.plan, pr = S.prep;
   const terms = ex ? [...new Set(ex.records.map(r => r.term).filter(Boolean))] : [];
+  const nextDone = S.dist && S.dist.confirmed, nextName = nextDone ? 'الرئيسية' : 'توزيع الشعب';
+  const missing = [ex ? '' : 'تقرير المنفذ وغير المنفذ', pl ? '' : 'الخطة الفصلية'].filter(Boolean);
+  const status = ex && pl
+    ? `<div class="alert ok done"><b>✓ التقارير جاهزة</b><br>${ex.records.length} صف و${pl.lessons.length} درس، ومحفوظة في جهازك. الخطوة الجاية: <b>${nextName}</b>.</div>`
+    : ex || pl ? `<div class="alert warn">باقي: <b>${missing.join('، ')}</b>.</div>` : '';
+  const how = `
+    <ol class="small" style="padding-right:18px;margin:0">
+      <li>افتح التقرير من «نظام إدارة مختبرات العلوم»، واختر الفصل الدراسي، واترك باقي الخانات «الكل»، واعرض التقرير.</li>
+      <li>اضغط أيقونة التصدير (Export) فوق التقرير.</li>
+      <li>من قائمة الصيغ اختر <mark><b dir="ltr">Microsoft Excel Workbook Data-only</b></mark> واضغط Export.</li>
+    </ol>
+    <div class="small mute" style="margin-top:6px">لا تختار PDF أو Word، ولا تعدّل في الملف قبل ما ترفعه.</div>`;
   V(`
+  ${status}
   <div class="card">
     <div class="file"><div class="t"><b>تقرير الدروس العملية المنفذة وغير المنفذة</b><br>
       <span class="small ${ex ? 'ok' : 'mute'}" id="exInfo">${ex ? `✓ ${ex.records.length} صف · ${esc(ex.name)} · ${esc(terms.join('، '))}` : 'للتوزيع والمراجعة والبطاقة'}</span></div>
@@ -555,18 +686,17 @@ function files() {
     <div class="file"><div class="t"><b>تقرير خطة تنفيذ الدروس العملية</b><br>
       <span class="small ${pl ? 'ok' : 'mute'}" id="plInfo">${pl ? `✓ ${pl.lessons.length} درس · ${esc(pl.term)} · ${esc(pl.name)}` : 'للمراجعة الشهرية وعدد دروس الخطة'}</span></div>
       <label class="pick">${pl ? 'تغيير' : 'اختيار ملف'}<input type="file" id="fPl" accept=".xlsx,.xls,.csv"></label></div>
+    <div class="file"><div class="t"><b>تقرير سجل تحضير الدروس العملية <span class="mute">(اختياري)</span></b><br>
+      <span class="small ${pr ? 'ok' : 'mute'}" id="prInfo">${pr ? `✓ ${pr.records.length} حجز · ${esc(pr.names.join('، '))}` : 'يعطيك الدروس المحجوزة اللي فات تاريخها ويمكن نسيت تأكّد تنفيذها. تقدر تختار أكثر من ملف (ملف لكل صف) أو ملف واحد لكل الصفوف.'}</span></div>
+      <label class="pick">${pr ? 'تغيير' : 'اختيار ملفات'}<input type="file" id="fPr" accept=".xlsx,.xls,.csv" multiple></label>
+      ${pr ? '<button class="sec" id="prDel" title="حذف سجل التحضير">✕</button>' : ''}</div>
   </div>
-  <div class="card"><h2>طريقة تصدير التقرير من البوابة</h2>
-    <ol class="small" style="padding-right:18px;margin:0">
-      <li>افتح التقرير من «نظام إدارة مختبرات العلوم»، واختر الفصل الدراسي، واترك باقي الخانات «الكل»، واعرض التقرير.</li>
-      <li>اضغط أيقونة التصدير (Export) فوق التقرير.</li>
-      <li>من قائمة الصيغ اختر <mark><b dir="ltr">Microsoft Excel Workbook Data-only</b></mark> واضغط Export.</li>
-      <li>لو ما ظهرت هذي الصيغة، اختر <b dir="ltr">Microsoft Excel (97-2003) Data-only</b> أو <b dir="ltr">CSV</b>.</li>
-    </ol>
-    <div class="small mute" style="margin-top:6px">لا تختار PDF أو Word، ولا تعدّل في الملف قبل ما ترفعه.</div></div>
-  <div class="alert info">التقارير تنقرأ داخل جهازك وما ترتفع لأي مكان.</div>
   ${ex && pl && terms.length && !terms.includes(pl.term) ? `<div class="alert warn">تقرير المنفذ للفصل «${esc(terms.join('، '))}» والخطة للفصل «${esc(pl.term)}». تأكد إنهم لنفس الفصل.</div>` : ''}
-  <div class="btns"><button onclick="go(S.dist && S.dist.confirmed ? 'home' : 'dist')" ${ex ? '' : 'disabled'}>التالي</button></div>`);
+  <div class="btns"><button class="wide" onclick="go('${nextDone ? 'home' : 'dist'}')" ${ex ? '' : 'disabled'}>التالي: ${nextName} ←</button></div>
+  ${ex && pl
+    ? `<details class="card"><summary>طريقة تصدير التقرير من البوابة</summary>${how}</details>`
+    : `<div class="card"><h2>طريقة تصدير التقرير من البوابة</h2>${how}</div>`}
+  <div class="alert info">التقارير تنقرأ داخل جهازك وما ترتفع لأي مكان.</div>`);
   $('#fEx').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
     try { const p = Core.parseExec(await readSheet(f)); S.exec = {name: f.name, records: p.records, at: todayISO()}; save(); toast('✓ تم قراءة التقرير'); files(); }
@@ -577,6 +707,16 @@ function files() {
     try { const p = Core.parsePlan(await readSheet(f)); S.plan = {name: f.name, ...p}; save(); toast('✓ تم قراءة الخطة'); files(); }
     catch (err) { $('#plInfo').innerHTML = `<span class="bad">${esc(err.message)} تأكد إنك صدّرته بصيغة Microsoft Excel Workbook Data-only.</span>`; }
   };
+  $('#fPr').onchange = async e => {
+    const fs = [...e.target.files]; if (!fs.length) return;
+    const records = [], names = [];
+    for (const f of fs) {
+      try { records.push(...Core.parsePrep(await readSheet(f)).records); names.push(f.name); }
+      catch (err) { $('#prInfo').innerHTML = `<span class="bad">«${esc(f.name)}»: ${esc(err.message)}</span>`; return; }
+    }
+    S.prep = {names, records, at: todayISO()}; save(); toast('✓ تم قراءة سجل التحضير'); files();
+  };
+  if ($('#prDel')) $('#prDel').onclick = () => { delete S.prep; save(); files(); };
 }
 
 // ======================= توزيع الشعب =======================
@@ -663,7 +803,7 @@ function knownNames(grade, subject) {
   return [...set].sort(Core.cmpName);
 }
 function gsOptions() {
-  const g = new Set(Core.GRADES.slice(4)), s = new Set(Core.SUBJECTS);
+  const g = new Set(Core.GRADES), s = new Set(Core.SUBJECTS);
   for (const r of (S.exec ? S.exec.records : [])) { g.add(r.grade); s.add(r.subject); }
   const gl = [...g].sort((a, b) => Core.cmpGS({grade: a, subject: ''}, {grade: b, subject: ''}));
   return {grades: [...new Map(gl.map(x => [Core.normGrade(x), x])).values()], subjects: [...new Map([...s].map(x => [Core.normSubject(x), x])).values()]};
@@ -736,19 +876,32 @@ function paperSheet(id) {
 function review() {
   setTitle('المراجعة الشهرية');
   if (!S.dist || !S.plan) return go('home');
-  const date = S.reviewDate || todayISO();
+  const picked = S.reviewDate || todayISO();
+  const capped = !!(S.lastDay && picked > S.lastDay), date = capped ? S.lastDay : picked;   // بعد آخر يوم دراسة نوقف عنده
   const R = Core.review(ctx(), date);
   const tl = R.teachers.map((t, i) => `<div class="it" onclick="teacherReview(${i})"><div class="t"><b>${esc(t.teacher)}</b> ${t.paper ? '<span class="status warn">ورقي</span>' : ''}
       <div class="n">${[...new Map(t.items.map(x => [x.grade + '|' + x.subject, x])).values()].sort(Core.cmpGS).map(x => subjTag(x.subject, x.grade + ' ' + x.subject.replace(/^ال/, ''))).join('')}</div>
       <div class="n">✅ ${t.done} · ⏳ ${t.pending} · ❌ ${t.missing}</div></div>${t.missing ? `<span class="status bad">${t.missing}</span>` : t.pending ? `<span class="status warn">${t.pending}</span>` : '<span class="status ok">✓</span>'}<span>‹</span></div>`).join('');
   V(`
-  <div class="card"><div class="form"><label>المراجعة حتى تاريخ<input type="date" id="d" value="${date}"></label></div>
-    <div class="small mute">تدخل كل الدروس اللي بدأت فترتها في الخطة قبل هذا التاريخ أو فيه، حتى لو فترتها لسا مستمرة.</div></div>
+  <div class="card"><div class="form"><label>المراجعة حتى تاريخ<input type="date" id="d" value="${picked}"></label>
+    <label>آخر يوم دراسة في الفصل (اختياري)<input type="${S.lastDay ? 'date' : 'text'}" id="ld" value="${S.lastDay || ''}" placeholder="اضغط هنا واختر التاريخ"></label></div>
+    <div class="small mute">تدخل كل الدروس اللي بدأت فترتها في الخطة قبل هذا التاريخ أو فيه، حتى لو فترتها بعدها مستمرة. ولو حطيت آخر يوم دراسة، المراجعة ما تتعداه.</div>
+    ${capped ? `<div class="alert info" style="margin-top:8px">التاريخ اللي اخترته بعد آخر يوم دراسة، فالمراجعة محسوبة لين ${Core.fmtDate(date)}.</div>` : ''}</div>
   <div class="card"><div class="kpis">
     <div class="kpi"><b class="ok">${R.tot.done}</b>✅ منفّذ</div><div class="kpi"><b class="warn">${R.tot.pending}</b>⏳ محجوز ولم يُنفّذ</div><div class="kpi"><b class="bad">${R.tot.missing}</b>❌ لم يُسجّل</div></div></div>
+  ${R.tot.overdue ? `<div class="alert warn">⌛ <b>${R.tot.overdue}</b> محجوز وتاريخ حجزه فات: غالباً تنفّذ ونسيت تأكّد تنفيذه في البوابة. <button class="sec" onclick="overdueList()">عرض القائمة</button></div>`
+    : !R.tot.pending ? ''   // ما فيه ولا درس محجوز: ما نطلّع أي تنبيه
+    : S.prep ? `<div class="small mute" style="margin:0 4px 10px">✓ ما فيه درس محجوز تاريخ حجزه فات (حسب سجل التحضير المرفوع ${Core.fmtDate(S.prep.at)}).</div>`
+    : `<div class="alert info">⏳ عندك ${countLessons(R.tot.pending)} «محجوز ولم يُنفّذ». بعضها يمكن تنفّذ فعلاً ونسيت تأكّد تنفيذه في البوابة.<br>
+       عشان تعرفها: ارفع تقرير «سجل تحضير الدروس العملية» من صفحة <a href="#files">التقارير</a>، والأداة تعطيك الدروس اللي فات تاريخ حجزها.</div>`}
   <div class="card"><h2>المعلمين</h2><div class="list">${tl || '<p class="mute">ما فيه دروس بدأت فترتها.</p>'}</div></div>
   <div class="btns"><button class="sec" onclick="exportReview()">تنزيل المراجعة Excel</button><button class="sec" onclick="allLetter()">مراسلة مجمّعة لمدير المدرسة</button></div>`);
   $('#d').onchange = e => { S.reviewDate = e.target.value; save(); review(); };
+  $('#ld').onchange = e => { S.lastDay = e.target.value; save(); review(); };
+  // خانة التاريخ الفاضية يعرض فيها المتصفح «يوم/شهر/سنة» بحروف مقلوبة في الصفحات العربية،
+  // فنخليها نص عادي وهي فاضية، ونحوّلها لتاريخ لما الفني يضغط عليها
+  $('#ld').onfocus = e => { const el = e.target; if (el.type === 'text') { el.type = 'date'; try { el.showPicker(); } catch {} } };
+  $('#ld').onblur = e => { if (!e.target.value) e.target.type = 'text'; };
   window._R = R; window._RD = date;
 }
 function teacherReview(i) {
@@ -756,8 +909,8 @@ function teacherReview(i) {
   const groups = new Map();
   for (const it of t.items) { const k = it.grade + '|' + it.subject + '|' + it.lesson; if (!groups.has(k)) groups.set(k, {...it, rows: []}); groups.get(k).rows.push(it); }
   const ic = {done: '✅', pending: '⏳', missing: '❌'};
-  const body = [...groups.values()].map(g => `<div class="lesson" style="border-right:4px solid ${subjColor(g.subject)[2]};padding-right:8px"><b>${esc(g.lesson)}</b><div class="small mute">${subjTag(g.subject, g.grade + ' ' + g.subject.replace(/^ال/, ''))}${g.ongoing ? ` · <span style="color:var(--warn)">فترته تنتهي ${Core.fmtDate(g.to)}</span>` : ''}</div>
-     <div class="chips">${g.rows.map(r => `<span class="chip">${ic[r.status]} ${esc(r.section)}</span>`).join('')}</div></div>`).join('');
+  const body = [...groups.values()].map(g => `<div class="lesson" style="border-right:4px solid ${subjColor(g.subject)[2]};padding-right:8px"><b>${esc(g.lesson)}</b><div class="small mute">${subjTag(g.subject, g.grade + ' ' + g.subject.replace(/^ال/, ''))}${g.ongoing ? ` · <span style="color:var(--warn)">فترته تنتهي ${Core.fmtDate(g.to)}</span>` : ''}${g.rows.some(r => r.kind === 'partial') ? ' · <span class="bad">مسجّل لبعض الشعب، وناقص الباقي</span>' : g.rows.some(r => r.kind === 'never') ? ' · <span class="bad">ما تسجّل لأي شعبة</span>' : ''}</div>
+     <div class="chips">${g.rows.map(r => `<span class="chip"${r.overdue ? ' style="border-color:var(--warn)" title="تاريخ الحجز فات، تأكد إنه تنفّذ"' : ''}>${r.overdue ? '⌛' : ic[r.status]} ${esc(r.section)}${r.status === 'pending' && r.booked ? ` · ${Core.fmtDate(r.booked).slice(0, 5)}` : ''}</span>`).join('')}</div></div>`).join('');
   const texts = {wa: Core.whatsappText(t, date), letter: Core.letterText([t], date)};
   modal(`<h2>${esc(t.teacher)}</h2><div class="small mute">✅ ${t.done} · ⏳ ${t.pending} · ❌ ${t.missing}</div>${body}
     <div class="tabs"><button class="on" data-k="wa">رسالة واتساب للمعلم</button><button data-k="letter">مراسلة لمدير المدرسة</button></div>
@@ -778,11 +931,24 @@ function allLetter() {
     <div class="btns"><button id="cp">نسخ</button><button class="sec" onclick="closeModal()">إغلاق</button></div>`);
   $('#cp').onclick = async () => { try { await navigator.clipboard.writeText($('#msg').value); toast('✓ تم النسخ'); } catch { $('#msg').select(); document.execCommand('copy'); toast('✓ تم النسخ'); } };
 }
+// العدد مع «درس» بالعربي: درس واحد، درسين، 3 دروس، 11 درس
+function countLessons(n) { return n === 1 ? 'درس واحد' : n === 2 ? 'درسين' : n <= 10 ? `${n} دروس` : `${n} درس`; }
+function overdueList() {
+  const list = window._R.items.filter(i => i.overdue).sort((a, b) => a.booked.localeCompare(b.booked) || Core.cmpName(a.section, b.section));
+  const text = ['دروس محجوزة وتاريخ حجزها فات (حتى ' + Core.fmtDate(window._RD) + '):', '']
+    .concat(list.map(i => `• ${Core.fmtDate(i.booked)} – ${i.lesson} (${i.grade} ${i.subject.replace(/^ال/, '')}) – الشعبة ${i.section} – ${i.teacher}`)).join('\n');
+  modal(`<h2>⌛ محجوز وتاريخ حجزه فات</h2>
+    <div class="small mute">الحالة في تقرير المنفذ «لم يتم»، بس تاريخ الحجز في سجل التحضير فات. تأكد من المعلم إن الدرس تنفّذ، وبعدها أكّد تنفيذه في البوابة. هذي القائمة ما تغيّر أي حساب.</div>
+    <textarea id="msg" style="width:100%;min-height:260px;font:inherit;border:1px solid var(--line);border-radius:10px;padding:8px">${esc(text)}</textarea>
+    <div class="btns"><button id="cp">نسخ</button><button class="sec" onclick="closeModal()">إغلاق</button></div>`);
+  $('#cp').onclick = async () => { try { await navigator.clipboard.writeText($('#msg').value); toast('✓ تم النسخ'); } catch { $('#msg').select(); document.execCommand('copy'); toast('✓ تم النسخ'); } };
+}
 function exportReview() {
-  const R = window._R, L = {done: 'منفّذ', pending: 'محجوز ولم يُنفّذ', missing: 'لم يُسجّل'};
-  const aoa = [['المعلم', 'الصف', 'المادة', 'الدرس', 'الشعبة', 'الحالة', 'فترة التنفيذ', 'ملاحظة']];
-  for (const t of R.teachers) for (const i of t.items) aoa.push([i.teacher, i.grade, i.subject, i.lesson, i.section, L[i.status],
-    i.from ? Core.fmtDate(i.from) + ' – ' + Core.fmtDate(i.to) : '', (i.ongoing ? 'فترته تنتهي ' + Core.fmtDate(i.to) : '') + (i.paper ? ' (ورقي)' : '')]);
+  const R = window._R, L = {done: 'منفّذ', pending: 'محجوز ولم يُنفّذ', missing: 'لم يُسجّل'}, K = {partial: ' (مسجّل لشعب ثانية)', never: ' (لأي شعبة)'};
+  const aoa = [['المعلم', 'الصف', 'المادة', 'الدرس', 'الشعبة', 'الحالة', 'فترة التنفيذ', 'تاريخ الحجز', 'ملاحظة']];
+  for (const t of R.teachers) for (const i of t.items) aoa.push([i.teacher, i.grade, i.subject, i.lesson, i.section, L[i.status] + (K[i.kind] || ''),
+    i.from ? Core.fmtDate(i.from) + ' – ' + Core.fmtDate(i.to) : '', i.booked ? Core.fmtDate(i.booked) : '',
+    [i.overdue ? 'تاريخ الحجز فات، تأكد من التنفيذ' : '', i.ongoing ? 'فترته تنتهي ' + Core.fmtDate(i.to) : '', i.paper ? 'ورقي' : ''].filter(Boolean).join(' – ')]);
   const sum = [['المعلم', 'منفّذ', 'محجوز ولم يُنفّذ', 'لم يُسجّل']].concat(R.teachers.map(t => [t.teacher, t.done, t.pending, t.missing]));
   const wb = XLSX.utils.book_new();
   for (const [n, a] of [['الملخص', sum], ['التفاصيل', aoa]]) { const ws = XLSX.utils.aoa_to_sheet(a); ws['!views'] = [{RTL: true}]; XLSX.utils.book_append_sheet(wb, ws, n); }
