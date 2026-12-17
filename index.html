@@ -298,9 +298,12 @@ const Core = (() => {
       const e = map.get(k);
       if (r.status === 'تم') { e.done++; e.names.push(r.section); tam++; } else e.pending++;
     }
+    // الورقي: بس دروس الخطة المعتمدة (لو الدرس تأشّر ورقي وبعدين انستبعد، ما ينحسب)
+    const okPaper = new Set(lessons.filter(l => !l.excluded).map(l => l.key));
     for (const s of dist.sections) {
       if (gsKey(s.grade, s.subject) !== gk) continue;
       for (const lk of paper[s.id] || []) {
+        if (!okPaper.has(lk)) continue;
         const k = lk + '|' + s.id;
         if (!map.has(k)) map.set(k, {done: 0, pending: 0, names: []});
         map.get(k).paperDone = true;
