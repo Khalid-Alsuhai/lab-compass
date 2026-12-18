@@ -7,7 +7,8 @@
 <link rel="canonical" href="https://khalid-alsuhai.github.io/lab-compass/">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='6' fill='%230D6E7A'/><circle cx='12' cy='12' r='8' stroke='%23fff' stroke-width='1.6' fill='none'/><polygon points='12,5.5 14.2,12 9.8,12' fill='%23FBBF24'/><polygon points='12,18.5 14.2,12 9.8,12' fill='%23fff'/></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+<!-- الخط ينحمّل في الخلفية (media=print ثم all) عشان الصفحة ما تنتظر جوجل لو النت ضعيف -->
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <title>بوصلة المختبر</title>
 <style>
 :root{--bg:#F4F7F8;--card:#fff;--line:#E2E8F0;--ink:#1E293B;--mute:#64748B;--accent:#059669;--accent-d:#0D6E7A;--soft:#ECF6F4;--ok:#047857;--warn:#B45309;--bad:#C62828;--r:14px;--amber:#D97706;--amber-bg:#FEF3C7;--amber-bd:#FDE68A}
@@ -535,12 +536,14 @@ let visitsCache = null;
 async function showVisits() {
   if (!GOATCOUNTER || location.protocol !== 'https:' || !location.hostname.endsWith('github.io')) return;
   const put = v => { const el = document.getElementById('visits'); if (el) el.textContent = `عدد الزوار: ${v}`; };
-  put(visitsCache ?? 0);
-  if (visitsCache != null) return;
+  // السطر يبقى فاضي لين يوصل الرقم الحقيقي، عشان ما يطلع «0» لو مانع الإعلانات أو انقطاع الخدمة منع الرقم
+  if (visitsCache != null) return put(visitsCache);
   try {
     // مجموع زوار الموقع كامل (TOTAL)، عشان تنحسب الزيارات اللي جت برابط فيه إضافة (?fbclid=…) قبل رابط canonical
-    const r = await fetch(`https://${GOATCOUNTER}.goatcounter.com/counter/TOTAL.json`, {cache: 'no-store'});
-    if (r.ok) { visitsCache = (await r.json()).count ?? 0; put(visitsCache); }
+    // مهلة ٥ ثواني (والمتصفحات القديمة اللي ما فيها AbortSignal.timeout تطلب بدون مهلة)
+    const signal = AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined;
+    const r = await fetch(`https://${GOATCOUNTER}.goatcounter.com/counter/TOTAL.json`, {cache: 'no-store', signal});
+    if (r.ok) { const c = (await r.json()).count; if (c != null) { visitsCache = c; put(c); } }
     else console.warn('GoatCounter', r.status);
   } catch (e) { console.warn('GoatCounter', e.message); }
 }
