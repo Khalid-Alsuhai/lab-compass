@@ -433,7 +433,9 @@ const Core = (() => {
   }
 
   // ---- المراجعة الشهرية ----
-  function review(ctx, date) {
+  // date = تاريخ الحساب (يوقف عند آخر يوم دراسة)، now = التاريخ اللي اختاره الفني.
+  // «⌛ تاريخ حجزه فات» ينقارن بـnow: حجز يوم آخر يوم دراسة نفسه يكون فات لما الفني يراجع بعده.
+  function review(ctx, date, now = date) {
     const items = []; // {teacher, paper, grade, subject, lesson, to, ongoing, section, status}
     const idx = sectionIndex(ctx.dist);
     for (const g of groupsOf(ctx)) {
@@ -457,7 +459,7 @@ const Core = (() => {
           const bk = booked.get(l.key + '|' + s.id) || '';
           items.push({teacher: s.teacher, paper: isPaper(ctx.dist, s), grade: g.grade, subject: g.subject, lesson: l.title, from: l.from, to: l.to,
                       ongoing: !!(l.to && l.to > date), section: s.names[0], sectionId: s.id, status, booked: bk,
-                      overdue: status === 'pending' && !!bk && bk < date});   // محجوز وتاريخ حجزه فات: غالباً تنفّذ وما تأكّد
+                      overdue: status === 'pending' && !!bk && bk < now});   // محجوز وتاريخ حجزه فات: غالباً تنفّذ وما تأكّد
         }
       }
     }
@@ -515,7 +517,7 @@ const Core = (() => {
     return L.join('\n');
   }
 
-  return {letterText, clean, normSection, normGrade, normSubject, gsKey, lessonKey, toISO, fmtDate, GRADES, SUBJECTS, cmpGS, cmpName,
+  return {letterText, clean, normArabic, normSection, normGrade, normSubject, gsKey, lessonKey, toISO, fmtDate, GRADES, SUBJECTS, cmpGS, cmpName,
           parseExec, parsePlan, parsePrep, draftDistribution, sectionIndex, isPaper, approvedLessons, statusMap, groupsOf, indicator, review, whatsappText};
 })();
 if (typeof module !== 'undefined') module.exports = Core;
@@ -882,10 +884,22 @@ function review() {
   if (!S.dist || !S.plan) return go('home');
   const picked = S.reviewDate || todayISO();
   const capped = !!(S.lastDay && picked > S.lastDay), date = capped ? S.lastDay : picked;   // بعد آخر يوم دراسة نوقف عنده
-  const R = Core.review(ctx(), date);
-  const tl = R.teachers.map((t, i) => `<div class="it" onclick="teacherReview(${i})"><div class="t"><b>${esc(t.teacher)}</b> ${t.paper ? '<span class="status warn">ورقي</span>' : ''}
-      <div class="n">${[...new Map(t.items.map(x => [x.grade + '|' + x.subject, x])).values()].sort(Core.cmpGS).map(x => subjTag(x.subject, x.grade + ' ' + x.subject.replace(/^ال/, ''))).join('')}</div>
-      <div class="n">✅ ${t.done} · ⏳ ${t.pending} · ❌ ${t.missing}</div></div>${t.missing ? `<span class="status bad">${t.missing}</span>` : t.pending ? `<span class="status warn">${t.pending}</span>` : '<span class="status ok">✓</span>'}<span>‹</span></div>`).join('');
+  const R = Core.review(ctx(), date, picked);
+  // القائمة حسب المنهج (صف + مادة)، وتحت كل منهج معلمينه بأرقامهم فيه بس (اقتراح فني مدرسة ثانية، 21/12).
+  // الضغط على المعلم يفتح شاشته الكاملة (كل مناهجه + الرسالة)، لأن المعلم يستلم رسالة وحدة.
+  const cnt = list => { const c = {done: 0, pending: 0, missing: 0}; for (const x of list) c[x.status]++; return c; };
+  const badge = c => c.missing ? `<span class="status bad">${c.missing}</span>` : c.pending ? `<span class="status warn">${c.pending}</span>` : '<span class="status ok">✓</span>';
+  const curr = new Map();
+  for (const it of R.items) { const k = it.grade + '|' + it.subject; if (!curr.has(k)) curr.set(k, {grade: it.grade, subject: it.subject, items: []}); curr.get(k).items.push(it); }
+  const tl = [...curr.values()].sort(Core.cmpGS).map(g => {
+    const gc = cnt(g.items);
+    const ts = R.teachers.map((t, i) => ({t, i, c: cnt(g.items.filter(x => x.teacher === t.teacher))})).filter(x => x.c.done + x.c.pending + x.c.missing)
+      .sort((a, b) => b.c.missing - a.c.missing || Core.cmpName(a.t.teacher, b.t.teacher));
+    return `<div class="curr" style="display:flex;align-items:center;gap:8px;margin:14px 2px 4px">${subjTag(g.subject, g.grade + ' ' + g.subject.replace(/^ال/, ''))}
+        <span class="small mute">✅ ${gc.done} · ⏳ ${gc.pending} · ❌ ${gc.missing}</span></div>` +
+      ts.map(({t, i, c}) => `<div class="it" onclick="teacherReview(${i})"><div class="t"><b>${esc(t.teacher)}</b> ${t.paper ? '<span class="status warn">ورقي</span>' : ''}
+        <div class="n">✅ ${c.done} · ⏳ ${c.pending} · ❌ ${c.missing}</div></div>${badge(c)}<span>‹</span></div>`).join('');
+  }).join('');
   V(`
   <div class="card"><div class="form"><label>المراجعة حتى تاريخ<input type="date" id="d" value="${picked}"></label>
     <label>آخر يوم دراسة في الفصل (اختياري)<input type="${S.lastDay ? 'date' : 'text'}" id="ld" value="${S.lastDay || ''}" placeholder="اضغط هنا واختر التاريخ"></label></div>
@@ -898,7 +912,7 @@ function review() {
     : S.prep ? `<div class="small mute" style="margin:0 4px 10px">✓ ما فيه درس محجوز تاريخ حجزه فات (حسب سجل التحضير المرفوع ${Core.fmtDate(S.prep.at)}).</div>`
     : `<div class="alert info">⏳ عندك ${countLessons(R.tot.pending)} «محجوز ولم يُنفّذ». بعضها يمكن تنفّذ فعلاً ونسيت تأكّد تنفيذه في البوابة.<br>
        عشان تعرفها: ارفع تقرير «سجل تحضير الدروس العملية» من صفحة <a href="#files">التقارير</a>، والأداة تعطيك الدروس اللي فات تاريخ حجزها.</div>`}
-  <div class="card"><h2>المعلمين</h2><div class="list">${tl || '<p class="mute">ما فيه دروس بدأت فترتها.</p>'}</div></div>
+  <div class="card"><h2>المناهج والمعلمين</h2><div class="small mute">اضغط على المعلم عشان تشوف كل دروسه وترسل له الرسالة.</div><div class="list">${tl ||'<p class="mute">ما فيه دروس بدأت فترتها.</p>'}</div></div>
   <div class="btns"><button class="sec" onclick="exportReview()">تنزيل المراجعة Excel</button><button class="sec" onclick="allLetter()">مراسلة مجمّعة لمدير المدرسة</button></div>`);
   $('#d').onchange = e => { S.reviewDate = e.target.value; save(); review(); };
   $('#ld').onchange = e => { S.lastDay = e.target.value; save(); review(); };
@@ -969,6 +983,8 @@ function card() {
       <div class="small mute">${r.sections} شعبة · ${r.teachers} معلم · الخطة ${r.plan} · المنفّذ ${r.done}</div></div>
       <span class="pct ${r.result > 1 ? 'bad' : r.result < .9 ? 'warn' : 'ok'}">${pct(r.result)}</span></div>`).join('');
   const over = I.rows.filter(r => r.result > 1), unk = I.rows.filter(r => r.unknownSections.length);
+  // نموذج مرفوع والولاية أو المدرسة فاضية (مثلاً من نسخة قديمة ما كانت توحّد ى/ي): نجرّب الاختيار التلقائي من جديد
+  if (S.tpl && (!S.card.wilaya || !S.card.school)) { autoPick(); save(); }
   const C = S.card, T = S.tpl;
   V(`
   <div class="card" style="text-align:center"><div class="mute">نتيجة مؤشر القياس</div><div class="big">${pct(I.value)}</div><div class="small mute">متوسط ${I.rows.filter(r => r.result != null).length} صف ومادة</div></div>
@@ -1012,7 +1028,8 @@ function rowDetails(i) {
 }
 function autoPick() {
   const T = S.tpl, P = S.plan || {};
-  const norm = s => Core.clean(s).replace(/[\s\-–()ـ]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه');
+  // normArabic يوحّد أ/إ/آ = ا، وة = ه، وى = ي (مثال: الخطة «ابى جابر» والنموذج «أبي جابر»)
+  const norm = s => Core.normArabic(s).replace(/[\s\-–()ـ]/g, '');
   if (!S.card.wilaya && P.wilaya) S.card.wilaya = T.wilayas.find(w => norm(w) === norm(P.wilaya)) || '';
   if (!S.card.school && P.school) S.card.school = T.schools.find(w => norm(w) === norm(P.school)) || T.schools.find(w => norm(w).startsWith(norm(P.school).slice(0, 12))) || '';
 }
