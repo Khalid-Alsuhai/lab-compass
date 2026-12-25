@@ -662,6 +662,7 @@ async function showVisits() {
 const AUTHOR_NAME = 'إعداد: خالد السهَي';
 const AUTHOR_ROLE = 'فني مختبر علوم';
 const YEAR_MADE = '2026';
+const VERSION = 'الإصدار ٢٫٢ · ٢٦ ديسمبر ٢٠٢٦';   // يتغيّر مع كل نسخة تنرفع، ومعه سجل_الإصدارات.html (الاختبار يقارنهم)
 const FILES_VIDEO = 'https://youtu.be/5N_M-T8CyjI';   // رابط يوتيوب لشرح رفع التقارير
 const videoBtn = u => u ? `<div class="btns" style="margin:0 0 8px"><a class="grabme" style="cursor:pointer" href="${esc(u)}" target="_blank" rel="noopener">▶ شاهد الشرح بالفيديو</a></div>` : '';
 const STOCK_VIDEO = 'https://youtu.be/nMUyb0pYZzI';   // رابط يوتيوب لشرح قراءة العهدة، ولو فاضي ما يظهر زر الفيديو
@@ -675,16 +676,29 @@ const SUBJ_COLORS = [['فيزياء', '#e3f0fd', '#1565c0'], ['كيمياء', '#
 const subjColor = sj => { const n = Core.normSubject(sj); return SUBJ_COLORS.find(c => n === c[0]) || SUBJ_COLORS.find(c => n.includes(c[0])) || ['#eef2f3', '#455a64']; };
 const subjTag = (sj, label) => { const c = subjColor(sj); return `<span class="subj" style="background:${c[1]};color:${c[2]};border-color:${c[2]}33">${esc(label || sj.replace(/^ال/, ''))}</span>`; };
 const uid = () => 's' + Math.random().toString(36).slice(2, 9);
-const FOOTER_HOME = `<b>${esc(AUTHOR_NAME)}</b><br>${esc(AUTHOR_ROLE)}<br><a href="mailto:${AUTHOR_EMAIL}" style="color:inherit" dir="ltr">${AUTHOR_EMAIL}</a><br>© ${YEAR_MADE} ${APP_NAME}<div class="disclaimer">هذا النظام اجتهاد فردي وغير رسمي، ولا يتبع أي جهة حكومية. معدّ النظام لا يتحمل مسؤولية أي خطأ في النتائج، فراجعها قبل اعتمادها.</div><div class="disclaimer" id="visits"></div>`;
+const FOOTER_HOME = `<b>${esc(AUTHOR_NAME)}</b><br>${esc(AUTHOR_ROLE)}<br><a href="mailto:${AUTHOR_EMAIL}" style="color:inherit" dir="ltr">${AUTHOR_EMAIL}</a><br>© ${YEAR_MADE} ${APP_NAME}<div class="disclaimer">هذا النظام اجتهاد فردي وغير رسمي، ولا يتبع أي جهة حكومية. معدّ النظام لا يتحمل مسؤولية أي خطأ في النتائج، فراجعها قبل اعتمادها.</div><div class="disclaimer" id="visits"></div><div class="disclaimer" id="ver">${VERSION}</div>`;
 
 // ======================= التخزين =======================
+let seen = null;            // آخر نص انقرأ أو انحفظ من هذا التبويب
 let S = load();
-function load() { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } }
-function save() { try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) { toast('ما قدرت أحفظ في المتصفح: ' + e.message); } }
-S.dist ||= null;          // {mode, confirmed, sections:[], teachers:[]}
-S.paper ||= {};           // sectionId -> [lessonKey]
-S.excluded ||= [];        // gsKey|lessonKey
-S.card ||= {};
+function load() {
+  let d = {};
+  try { seen = localStorage.getItem(STORE); d = JSON.parse(seen) || {}; } catch {}
+  d.dist ||= null;          // {mode, confirmed, sections:[], teachers:[]}
+  d.paper ||= {};           // sectionId -> [lessonKey]
+  d.excluded ||= [];        // gsKey|lessonKey
+  d.card ||= {};
+  return d;
+}
+function save() { try { const j = JSON.stringify(S); localStorage.setItem(STORE, j); seen = j; } catch (e) { toast('ما قدرت أحفظ في المتصفح: ' + e.message); } }
+// لو البوصلة مفتوحة في أكثر من تبويب: كل تبويب يأخذ آخر شي انحفظ، عشان القديم ما يكتب فوق شغل الجديد
+function syncTabs() {
+  let raw; try { raw = localStorage.getItem(STORE); } catch { return; }
+  if (raw === seen) return;
+  const y = window.scrollY; S = load(); render(); window.scrollTo(0, y);
+}
+for (const ev of ['storage', 'focus', 'pageshow']) window.addEventListener(ev, syncTabs);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) syncTabs(); });
 
 const ctx = () => ({records: S.exec ? S.exec.records : [], plan: S.plan || null, dist: S.dist || {sections: [], teachers: []}, paper: S.paper, excluded: S.excluded, prep: S.prep || null});
 
